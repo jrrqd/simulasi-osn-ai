@@ -1,0 +1,18 @@
+[Unit]
+Description=Simulasi OSN AI — reconcile pending piti orders
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=osnai
+Group=osnai
+WorkingDirectory=/opt/osnai-build
+EnvironmentFile=/etc/osnai/env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/osnai-build/scripts/reconcile-piti.mjs
+Nice=10
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

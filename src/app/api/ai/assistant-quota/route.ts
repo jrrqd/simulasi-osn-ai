@@ -4,6 +4,11 @@ import { getAiAssistantQuota } from "@/lib/ai/assistant-quota";
 import { getEffectiveAiSettings } from "@/lib/ai/settings";
 import { loadUserAccess } from "@/lib/user/load-user-access";
 import { USER_TYPE_LABELS } from "@/lib/user/user-type";
+import { listPaymentProducts } from "@/lib/payments/catalog";
+import {
+  isPitiEnabled,
+  userCanAccessPitiCheckout,
+} from "@/lib/payments/piti/config";
 import { VIP_DURATION_DAYS, VIP_PRICE_IDR } from "@/lib/user/set-user-type";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -40,8 +45,17 @@ export async function GET(req: NextRequest) {
     vip: {
       priceIdr: VIP_PRICE_IDR,
       durationDays: VIP_DURATION_DAYS,
-      trakteerUrl:
-        process.env.TRAKTEER_PAGE_URL?.trim() || "https://trakteer.id/suluhadi",
+    },
+    payments: {
+      enabled:
+        isPitiEnabled() &&
+        Boolean(row && userCanAccessPitiCheckout(row)),
+      products:
+        isPitiEnabled() &&
+        row &&
+        userCanAccessPitiCheckout(row)
+          ? listPaymentProducts()
+          : [],
     },
   });
 }

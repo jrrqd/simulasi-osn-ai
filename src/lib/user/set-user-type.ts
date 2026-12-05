@@ -88,6 +88,38 @@ export async function grantVipMembership(
   return { ok: true, userType: "vip", vipExpiresAt };
 }
 
+/** Shorten an active VIP window by `days` (refunds); floor is `now`. */
+export async function revokeVipDays(
+  userId: string,
+  days: number,
+  now: Date = new Date(),
+): Promise<{ ok: true; vipExpiresAt: Date | null } | { ok: false; error: string }> {
+  if (!Number.isFinite(days) || days <= 0) {
+    return { ok: false, error: "Durasi tidak valid" };
+  }
+  const db = await getDb();
+  const row = await db.query.user.findFirst({
+    where: eq(user.id, userId),
+  });
+  if (!row) {
+    return { ok: false, error: "User tidak ditemukan" };
+  }
+  if (row.userType !== "vip" || !row.vipExpiresAt) {
+    return { ok: true, vipExpiresAt: null };
+  }
+  const ms = days * 24 * 60 * 60 * 1000;
+  const next = new Date(row.vipExpiresAt.getTime() - ms);
+  const vipExpiresAt =
+    next.getTime() <= now.getTime() ? null : next;
+  const patch: Partial<typeof user.$inferInsert> = {
+    updatedAt: now,
+    vipExpiresAt,
+    userType: vipExpiresAt ? "vip" : "free",
+  };
+  await db.update(user).set(patch).where(eq(user.id, userId));
+  return { ok: true, vipExpiresAt };
+}
+
 /** @deprecated Prefer grantVipMembership for paid upgrades. */
 export async function upgradeUserToVip(userId: string) {
   return grantVipMembership(userId, VIP_DURATION_DAYS);

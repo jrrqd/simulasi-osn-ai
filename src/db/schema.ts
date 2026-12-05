@@ -499,6 +499,117 @@ export const assistantChatEvents = pgTable(
   ],
 );
 
+/** piti checkout order (reference = id, max 64 chars). */
+export const orders = pgTable(
+  "orders",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    productCode: text("product_code").notNull(),
+    productSnapshot: jsonb("product_snapshot")
+      .$type<{
+        code: string;
+        name: string;
+        amountIdr: number;
+        vipDays: number;
+      }>()
+      .notNull(),
+    amountIdr: integer("amount_idr").notNull(),
+    status: text("status").notNull(),
+    payerName: text("payer_name"),
+    payerEmail: text("payer_email"),
+    payerPhone: text("payer_phone"),
+    guardianAckAt: timestamp("guardian_ack_at"),
+    project: text("project").notNull().default("osn-ai"),
+    paidAt: timestamp("paid_at"),
+    paidLate: boolean("paid_late").notNull().default(false),
+    fulfilledAt: timestamp("fulfilled_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("orders_user_created_idx").on(t.userId, t.createdAt),
+    index("orders_status_created_idx").on(t.status, t.createdAt),
+  ],
+);
+
+export const pitiPayments = pgTable(
+  "piti_payments",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "restrict" }),
+    attempt: integer("attempt").notNull(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    mode: text("mode").notNull(),
+    method: text("method"),
+    status: text("status").notNull(),
+    amount: integer("amount").notNull(),
+    fee: integer("fee"),
+    net: integer("net"),
+    checkoutUrl: text("checkout_url").notNull(),
+    expiresAt: timestamp("expires_at"),
+    paidAt: timestamp("paid_at"),
+    paidLate: boolean("paid_late").notNull().default(false),
+    reviewReason: text("review_reason"),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("piti_payments_order_attempt_idx").on(t.orderId, t.attempt)],
+);
+
+export const entitlementGrants = pgTable(
+  "entitlement_grants",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "restrict" }),
+    kind: text("kind").notNull(),
+    amount: integer("amount").notNull(),
+    startsAt: timestamp("starts_at").notNull(),
+    endsAt: timestamp("ends_at").notNull(),
+    source: text("source").notNull(),
+    reversedAt: timestamp("reversed_at"),
+    reversalReason: text("reversal_reason"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("entitlement_grants_order_kind_idx").on(t.orderId, t.kind)],
+);
+
+export const webhookEvents = pgTable("webhook_events", {
+  id: text("id").primaryKey(),
+  type: text("type").notNull(),
+  mode: text("mode").notNull(),
+  paymentId: text("payment_id"),
+  signatureOk: boolean("signature_ok").notNull().default(true),
+  receivedAt: timestamp("received_at").notNull().defaultNow(),
+  processedAt: timestamp("processed_at"),
+  status: text("status").notNull(),
+  error: text("error"),
+  raw: jsonb("raw").$type<Record<string, unknown>>().notNull(),
+});
+
+export const refunds = pgTable("refunds", {
+  id: text("id").primaryKey(),
+  orderId: text("order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "restrict" }),
+  amount: integer("amount").notNull(),
+  status: text("status").notNull(),
+  reason: text("reason"),
+  requestedBy: text("requested_by"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 /** Idempotent Trakteer payment ledger for VIP grants. */
 export const trakteerPayments = pgTable("trakteer_payments", {
   orderId: text("order_id").primaryKey(),
