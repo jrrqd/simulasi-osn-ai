@@ -108,6 +108,8 @@ export async function fulfillPaidPayment(
   const paidAt = payment.paid_at ? new Date(payment.paid_at) : now;
 
   let alreadyFulfilled = false;
+  let grantedVipExpiresAt: Date | null = null;
+
   await db.transaction(async (tx) => {
     const [locked] = await tx
       .select()
@@ -122,8 +124,17 @@ export async function fulfillPaidPayment(
       return;
     }
 
+    const vipGrant = await grantVipMembership(locked.userId, vipDays, now, {
+      db: tx,
+      lockUser: true,
+    });
+    if (!vipGrant.ok) {
+      throw new Error(vipGrant.error);
+    }
+    grantedVipExpiresAt = vipGrant.vipExpiresAt;
+
     const grantId = nanoid();
-    const endsAt = new Date(now.getTime() + vipDays * 24 * 60 * 60 * 1000);
+    const endsAt = vipGrant.vipExpiresAt;
     await tx
       .insert(entitlementGrants)
       .values({
@@ -168,8 +179,7 @@ export async function fulfillPaidPayment(
     return { ok: true, alreadyFulfilled: true, orderId: order.id };
   }
 
-  const granted = await grantVipMembership(order.userId, vipDays, now);
-  if (granted.ok) {
+  if (grantedVipExpiresAt) {
     const userRow = await db.query.user.findFirst({
       where: eq(user.id, order.userId),
     });
@@ -177,7 +187,7 @@ export async function fulfillPaidPayment(
       void sendVipConfirmationEmail({
         to: order.payerEmail ?? userRow.email,
         name: userRow.name,
-        vipExpiresAt: granted.vipExpiresAt,
+        vipExpiresAt: grantedVipExpiresAt,
         productName: order.productSnapshot.name,
         amountIdr: order.amountIdr,
       });

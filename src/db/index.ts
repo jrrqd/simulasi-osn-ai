@@ -10,6 +10,11 @@ type AppDb =
   | ReturnType<typeof drizzlePg<typeof schema>>
   | ReturnType<typeof drizzlePglite<typeof schema>>;
 
+/** Drizzle client or transaction callback argument (for atomic updates). */
+export type DbExecutor =
+  | AppDb
+  | Parameters<Parameters<AppDb["transaction"]>[0]>[0];
+
 // Next may evaluate this module more than once per process. PGlite only
 // supports one live instance per data dir, so pin the singleton on globalThis.
 const globalForDb = globalThis as typeof globalThis & {
@@ -478,6 +483,9 @@ async function createDb(): Promise<AppDb> {
     const client = dataDir ? new PGlite(dataDir) : new PGlite();
     await client.waitReady;
     await client.exec(SCHEMA_DDL);
+    const pgTz =
+      process.env.PGLITE_SESSION_TIMEZONE?.trim().replace(/'/g, "") || "UTC";
+    await client.exec(`SET TIME ZONE '${pgTz}'`);
     return drizzlePglite(client, { schema });
   }
 
@@ -486,6 +494,7 @@ async function createDb(): Promise<AppDb> {
   // Full idempotent bootstrap: works on both a fresh, empty database and an
   // existing production one (every statement is IF NOT EXISTS / additive).
   await client.unsafe(SCHEMA_DDL);
+  await client.unsafe("SET TIME ZONE 'UTC'");
   return drizzlePg(client, { schema });
 }
 

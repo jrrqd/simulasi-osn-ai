@@ -10,6 +10,11 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+/** Column type for Postgres `timestamptz` (see SCHEMA_DDL in src/db/index.ts). */
+function tzTimestamp(name: string) {
+  return timestamp(name, { withTimezone: true });
+}
+
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -19,13 +24,13 @@ export const user = pgTable("user", {
   role: text("role").notNull().default("student"),
   banned: boolean("banned").notNull().default(false),
   banReason: text("ban_reason"),
-  banExpires: timestamp("ban_expires"),
+  banExpires: tzTimestamp("ban_expires"),
   birthDate: text("birth_date"),
   schoolName: text("school_name"),
   grade: text("grade"),
   city: text("city"),
-  onboardingCompletedAt: timestamp("onboarding_completed_at"),
-  profilePromptSnoozedUntil: timestamp("profile_prompt_snoozed_until"),
+  onboardingCompletedAt: tzTimestamp("onboarding_completed_at"),
+  profilePromptSnoozedUntil: tzTimestamp("profile_prompt_snoozed_until"),
   /** Floating AI assistant mascot: none | cat (Jacky) | dog (Ichi) */
   assistantPet: text("assistant_pet").notNull().default("cat"),
   /** Competition cycle: pre-seleksi | semifinal | final */
@@ -33,17 +38,17 @@ export const user = pgTable("user", {
   /** Student tier: free | vip | test (ignored for admins) */
   userType: text("user_type").notNull().default("free"),
   /** When paid VIP membership ends (null = not a timed VIP / test / admin). */
-  vipExpiresAt: timestamp("vip_expires_at"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  vipExpiresAt: tzTimestamp("vip_expires_at"),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 export const session = pgTable("session", {
   id: text("id").primaryKey(),
-  expiresAt: timestamp("expires_at").notNull(),
+  expiresAt: tzTimestamp("expires_at").notNull(),
   token: text("token").notNull().unique(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
   impersonatedBy: text("impersonated_by"),
@@ -62,21 +67,21 @@ export const account = pgTable("account", {
   accessToken: text("access_token"),
   refreshToken: text("refresh_token"),
   idToken: text("id_token"),
-  accessTokenExpiresAt: timestamp("access_token_expires_at"),
-  refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
+  accessTokenExpiresAt: tzTimestamp("access_token_expires_at"),
+  refreshTokenExpiresAt: tzTimestamp("refresh_token_expires_at"),
   scope: text("scope"),
   password: text("password"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 export const verification = pgTable("verification", {
   id: text("id").primaryKey(),
   identifier: text("identifier").notNull(),
   value: text("value").notNull(),
-  expiresAt: timestamp("expires_at").notNull(),
-  createdAt: timestamp("created_at").defaultNow(),
-  updatedAt: timestamp("updated_at").defaultNow(),
+  expiresAt: tzTimestamp("expires_at").notNull(),
+  createdAt: tzTimestamp("created_at").defaultNow(),
+  updatedAt: tzTimestamp("updated_at").defaultNow(),
 });
 
 export const attempts = pgTable(
@@ -98,7 +103,7 @@ export const attempts = pgTable(
     maxScore: doublePrecision("max_score").notNull().default(1),
     durationMs: integer("duration_ms").notNull().default(0),
     mockSessionId: text("mock_session_id"),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("attempts_user_idx").on(t.userId),
@@ -125,12 +130,12 @@ export const mockSessions = pgTable(
     /** ICPC-style penalty minutes (tie-breaker). */
     totalAttempts: integer("total_attempts").notNull().default(0),
     penaltyMinutes: integer("penalty_minutes").notNull().default(0),
-    lastSubmitAt: timestamp("last_submit_at"),
+    lastSubmitAt: tzTimestamp("last_submit_at"),
     /** Per-problem attempt/lock state for live tracker. */
     penaltyState: jsonb("penalty_state").notNull().default({}),
-    startedAt: timestamp("started_at").notNull().defaultNow(),
-    endsAt: timestamp("ends_at").notNull(),
-    submittedAt: timestamp("submitted_at"),
+    startedAt: tzTimestamp("started_at").notNull().defaultNow(),
+    endsAt: tzTimestamp("ends_at").notNull(),
+    submittedAt: tzTimestamp("submitted_at"),
     /** Integrity audit trail for hybrid proctoring during timed mocks. */
     integrityEvents: jsonb("integrity_events").notNull().default([]),
     integrityViolationCount: integer("integrity_violation_count")
@@ -165,7 +170,7 @@ export const submissionEvents = pgTable(
     problemId: text("problem_id").notNull(),
     kind: text("kind").notNull(), // submit | lock
     correct: boolean("correct"),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("submission_events_session_idx").on(t.mockSessionId),
@@ -186,7 +191,7 @@ export const topicMastery = pgTable(
     attemptsCount: integer("attempts_count").notNull().default(0),
     correctCount: integer("correct_count").notNull().default(0),
     avgDurationMs: integer("avg_duration_ms").notNull().default(0),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("topic_mastery_user_topic_uidx").on(t.userId, t.topic),
@@ -206,8 +211,8 @@ export const lessonProgress = pgTable(
       .$type<Record<string, boolean>>()
       .notNull()
       .default({}),
-    completedAt: timestamp("completed_at"),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    completedAt: tzTimestamp("completed_at"),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("lesson_progress_user_lesson_uidx").on(t.userId, t.lessonId),
@@ -225,13 +230,13 @@ export const checkAttempts = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     lessonId: text("lesson_id").notNull(),
     questionId: text("question_id").notNull(),
-    lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+    lastSeenAt: tzTimestamp("last_seen_at").notNull().defaultNow(),
     correctCount: integer("correct_count").notNull().default(0),
     wrongStreak: integer("wrong_streak").notNull().default(0),
     ease: doublePrecision("ease").notNull().default(2.5),
     intervalDays: doublePrecision("interval_days").notNull().default(0),
-    dueAt: timestamp("due_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    dueAt: tzTimestamp("due_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("check_attempts_user_lesson_q_uidx").on(
@@ -254,8 +259,8 @@ export const generatedLessonChecks = pgTable(
     createdBy: text("created_by").references(() => user.id, {
       onDelete: "set null",
     }),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     index("generated_lesson_checks_lesson_idx").on(t.lessonId),
@@ -273,9 +278,9 @@ export const aiProviderSettings = pgTable("ai_provider_settings", {
   apiKeyCiphertext: text("api_key_ciphertext").notNull(),
   apiKeyIv: text("api_key_iv").notNull(),
   apiKeyTag: text("api_key_tag").notNull(),
-  lastTestedAt: timestamp("last_tested_at"),
+  lastTestedAt: tzTimestamp("last_tested_at"),
   lastTestOk: boolean("last_test_ok"),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 export const systemAiProviderSettings = pgTable("system_ai_provider_settings", {
@@ -286,12 +291,12 @@ export const systemAiProviderSettings = pgTable("system_ai_provider_settings", {
   apiKeyIv: text("api_key_iv").notNull(),
   apiKeyTag: text("api_key_tag").notNull(),
   enabled: boolean("enabled").notNull().default(true),
-  lastTestedAt: timestamp("last_tested_at"),
+  lastTestedAt: tzTimestamp("last_tested_at"),
   lastTestOk: boolean("last_test_ok"),
   updatedBy: text("updated_by").references(() => user.id, {
     onDelete: "set null",
   }),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 export const generatedProblems = pgTable(
@@ -307,7 +312,7 @@ export const generatedProblems = pgTable(
     difficulty: integer("difficulty").notNull(),
     difficultyMode: text("difficulty_mode").notNull().default("medium"),
     title: text("title").notNull().default(""),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("generated_problems_user_idx").on(t.userId),
@@ -323,7 +328,7 @@ export const problemOverrides = pgTable("problem_overrides", {
   updatedBy: text("updated_by").references(() => user.id, {
     onDelete: "set null",
   }),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 export const generatedMocks = pgTable(
@@ -346,7 +351,7 @@ export const generatedMocks = pgTable(
     penaltyMinutesPerWrong: integer("penalty_minutes_per_wrong")
       .notNull()
       .default(1),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("generated_mocks_created_by_idx").on(t.createdBy),
@@ -362,7 +367,7 @@ export const mockOverrides = pgTable("mock_overrides", {
   updatedBy: text("updated_by").references(() => user.id, {
     onDelete: "set null",
   }),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 /** Landing-page countdown milestones (admin-managed). */
@@ -380,8 +385,8 @@ export const countdownPhases = pgTable(
     updatedBy: text("updated_by").references(() => user.id, {
       onDelete: "set null",
     }),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("countdown_phases_sort_idx").on(t.sortOrder, t.at)],
 );
@@ -406,7 +411,7 @@ export const ioaiResources = pgTable(
     updatedBy: text("updated_by").references(() => user.id, {
       onDelete: "set null",
     }),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     index("ioai_resources_category_idx").on(t.category),
@@ -421,7 +426,7 @@ export const reviewThreads = pgTable("review_threads", {
     .references(() => user.id, { onDelete: "cascade" }),
   problemId: text("problem_id").notNull(),
   attemptId: text("attempt_id"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
 });
 
 export const reviewMessages = pgTable("review_messages", {
@@ -431,7 +436,7 @@ export const reviewMessages = pgTable("review_messages", {
     .references(() => reviewThreads.id, { onDelete: "cascade" }),
   role: text("role").notNull(),
   content: text("content").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
 });
 
 /** Public news hub snippets (RSS titles + short summaries; full article stays at source URL). */
@@ -445,8 +450,8 @@ export const newsItems = pgTable(
     sourceHost: text("source_host").notNull(),
     summary: text("summary").notNull(),
     keyword: text("keyword").notNull(),
-    publishedAt: timestamp("published_at"),
-    fetchedAt: timestamp("fetched_at").notNull().defaultNow(),
+    publishedAt: tzTimestamp("published_at"),
+    fetchedAt: tzTimestamp("fetched_at").notNull().defaultNow(),
   },
   (t) => [
     index("news_items_published_idx").on(t.publishedAt),
@@ -465,13 +470,13 @@ export const newsFeedSettings = pgTable("news_feed_settings", {
   /** WIB weekday for weekly schedule: 0=Minggu … 6=Sabtu (JS getDay). Default Senin. */
   anchorWeekdayWib: integer("anchor_weekday_wib").notNull().default(1),
   enabled: boolean("enabled").notNull().default(true),
-  lastRefreshAt: timestamp("last_refresh_at"),
+  lastRefreshAt: tzTimestamp("last_refresh_at"),
   lastRefreshOk: boolean("last_refresh_ok"),
   lastRefreshMessage: text("last_refresh_message"),
   updatedBy: text("updated_by").references(() => user.id, {
     onDelete: "set null",
   }),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 /** Per-tier facility flags (free | vip | test | admin). JSON: Record<featureId, boolean>. */
@@ -480,7 +485,7 @@ export const accessPolicies = pgTable("access_policies", {
   features: jsonb("features")
     .$type<Record<string, boolean>>()
     .notNull(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 /** One row per user message that consumed an AI-assistant quota slot. */
@@ -492,7 +497,7 @@ export const assistantChatEvents = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     source: text("source").notNull(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("assistant_chat_events_user_created_idx").on(t.userId, t.createdAt),
@@ -521,13 +526,13 @@ export const orders = pgTable(
     payerName: text("payer_name"),
     payerEmail: text("payer_email"),
     payerPhone: text("payer_phone"),
-    guardianAckAt: timestamp("guardian_ack_at"),
+    guardianAckAt: tzTimestamp("guardian_ack_at"),
     project: text("project").notNull().default("osn-ai"),
-    paidAt: timestamp("paid_at"),
+    paidAt: tzTimestamp("paid_at"),
     paidLate: boolean("paid_late").notNull().default(false),
-    fulfilledAt: timestamp("fulfilled_at"),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    fulfilledAt: tzTimestamp("fulfilled_at"),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     index("orders_user_created_idx").on(t.userId, t.createdAt),
@@ -551,13 +556,13 @@ export const pitiPayments = pgTable(
     fee: integer("fee"),
     net: integer("net"),
     checkoutUrl: text("checkout_url").notNull(),
-    expiresAt: timestamp("expires_at"),
-    paidAt: timestamp("paid_at"),
+    expiresAt: tzTimestamp("expires_at"),
+    paidAt: tzTimestamp("paid_at"),
     paidLate: boolean("paid_late").notNull().default(false),
     reviewReason: text("review_reason"),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+    updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("piti_payments_order_attempt_idx").on(t.orderId, t.attempt)],
 );
@@ -574,12 +579,12 @@ export const entitlementGrants = pgTable(
       .references(() => orders.id, { onDelete: "restrict" }),
     kind: text("kind").notNull(),
     amount: integer("amount").notNull(),
-    startsAt: timestamp("starts_at").notNull(),
-    endsAt: timestamp("ends_at").notNull(),
+    startsAt: tzTimestamp("starts_at").notNull(),
+    endsAt: tzTimestamp("ends_at").notNull(),
     source: text("source").notNull(),
-    reversedAt: timestamp("reversed_at"),
+    reversedAt: tzTimestamp("reversed_at"),
     reversalReason: text("reversal_reason"),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("entitlement_grants_order_kind_idx").on(t.orderId, t.kind)],
 );
@@ -590,8 +595,8 @@ export const webhookEvents = pgTable("webhook_events", {
   mode: text("mode").notNull(),
   paymentId: text("payment_id"),
   signatureOk: boolean("signature_ok").notNull().default(true),
-  receivedAt: timestamp("received_at").notNull().defaultNow(),
-  processedAt: timestamp("processed_at"),
+  receivedAt: tzTimestamp("received_at").notNull().defaultNow(),
+  processedAt: tzTimestamp("processed_at"),
   status: text("status").notNull(),
   error: text("error"),
   raw: jsonb("raw").$type<Record<string, unknown>>().notNull(),
@@ -606,8 +611,8 @@ export const refunds = pgTable("refunds", {
   status: text("status").notNull(),
   reason: text("reason"),
   requestedBy: text("requested_by"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: tzTimestamp("updated_at").notNull().defaultNow(),
 });
 
 /** Idempotent Trakteer payment ledger for VIP grants. */
@@ -617,7 +622,7 @@ export const trakteerPayments = pgTable("trakteer_payments", {
   amountIdr: integer("amount_idr").notNull(),
   supporterMessage: text("supporter_message"),
   raw: jsonb("raw").$type<Record<string, unknown>>().notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: tzTimestamp("created_at").notNull().defaultNow(),
 });
 
 /** Light ADR-style notes from Study/Practice assistants (hybrid /teach). */
@@ -634,7 +639,7 @@ export const assistantLearningRecords = pgTable(
     problemId: text("problem_id"),
     status: text("status").notNull(),
     note: text("note").notNull(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    createdAt: tzTimestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("assistant_learning_records_user_created_idx").on(
