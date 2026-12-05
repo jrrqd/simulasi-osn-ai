@@ -58,3 +58,8 @@ Shipped or in progress on the working tree (verify git status):
 - Numeric scoring accepts `1/2`, `½`, `0,5` as 0.5
 
 If the user continues on the road, prefer small PR-sized commits and keep cloud agents on feature branches off `main`.
+
+### Payments (piti)
+- VIP checkout: `src/lib/payments/` (catalog, orders, piti client/webhook). **Never commit** `PITI_API_KEY`, `PITI_WEBHOOK_SECRET`, or `.env` files (public repo).
+- Trakteer webhook `/api/payments/trakteer` remains for legacy grants; new purchases use piti only.
+- Env: `PITI_ENABLED`, `PITI_MODE`, `PITI_API_KEY`, `PITI_WEBHOOK_SECRET`, `PITI_API_BASE`, `PITI_TEST_ALLOWED_EMAILS` (see `deploy/env.example`).

@@ -57,10 +57,13 @@ echo "==> Installing news refresh timer (06:00 Asia/Jakarta)"
 ssh "$REMOTE" "\
   sudo cp $BUILD/deploy/osnai-news.service /etc/systemd/system/osnai-news.service && \
   sudo cp $BUILD/deploy/osnai-news.timer /etc/systemd/system/osnai-news.timer && \
+  sudo cp $BUILD/deploy/osnai-piti-reconcile.service /etc/systemd/system/osnai-piti-reconcile.service && \
+  sudo cp $BUILD/deploy/osnai-piti-reconcile.timer /etc/systemd/system/osnai-piti-reconcile.timer && \
   sudo timedatectl set-timezone Asia/Jakarta || true && \
   sudo systemctl daemon-reload && \
   sudo systemctl enable --now osnai-news.timer && \
-  sudo systemctl start osnai-news.service || true"
+  sudo systemctl start osnai-news.service || true && \
+  sudo systemctl enable --now osnai-piti-reconcile.timer || true"
 
 echo "==> Restarting osnai.service"
 ssh "$REMOTE" "sudo systemctl restart osnai && sleep 3 && systemctl is-active osnai"

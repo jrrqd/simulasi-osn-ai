@@ -106,19 +106,31 @@ export async function sendVipConfirmationEmail(params: {
   to: string;
   name: string;
   vipExpiresAt: Date;
+  productName?: string;
+  amountIdr?: number;
 }): Promise<void> {
   const until = params.vipExpiresAt.toLocaleString("id-ID", {
     timeZone: "Asia/Jakarta",
     dateStyle: "long",
     timeStyle: "short",
   });
+  const receipt =
+    params.productName && params.amountIdr != null
+      ? `<p>Produk: <strong>${escapeHtml(params.productName)}</strong> · ${escapeHtml(
+          new Intl.NumberFormat("id-ID", {
+            style: "currency",
+            currency: "IDR",
+            maximumFractionDigits: 0,
+          }).format(params.amountIdr),
+        )}</p>`
+      : "";
   void sendTransactionalEmail({
     to: params.to,
     subject: "VIP aktif — Simulasi OSN AI",
     html: wrapHtml(
       "VIP aktif",
       `<p>Hai ${escapeHtml(params.name || "")},</p>
-       <p>Pembayaran Trakteer berhasil. Keanggotaan VIP aktif sampai <strong>${escapeHtml(until)} WIB</strong>.</p>
+       <p>Pembayaran berhasil.${receipt} Keanggotaan VIP aktif sampai <strong>${escapeHtml(until)} WIB</strong>.</p>
        <p>Asisten AI sekarang tanpa batas kuota harian.</p>
        <p><a href="https://radr.nxtdev.xyz/simosnai/settings/upgrade">Lihat status VIP</a></p>`,
     ),

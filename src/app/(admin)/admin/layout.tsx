@@ -9,6 +9,7 @@ const adminLinks = [
   { href: "/admin", label: "Ringkasan", exact: true },
   { href: "/admin/users", label: "Pengguna" },
   { href: "/admin/access", label: "Akses" },
+  { href: "/admin/payments", label: "Pembayaran" },
   { href: "/admin/lessons", label: "Modul belajar" },
   { href: "/admin/resources", label: "Referensi IOAI" },
   { href: "/admin/problems", label: "Bank soal" },

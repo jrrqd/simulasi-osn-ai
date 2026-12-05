@@ -10,6 +10,11 @@ type AppDb =
   | ReturnType<typeof drizzlePg<typeof schema>>
   | ReturnType<typeof drizzlePglite<typeof schema>>;
 
+/** Drizzle client or transaction callback argument (for atomic updates). */
+export type DbExecutor =
+  | AppDb
+  | Parameters<Parameters<AppDb["transaction"]>[0]>[0];
+
 // Next may evaluate this module more than once per process. PGlite only
 // supports one live instance per data dir, so pin the singleton on globalThis.
 const globalForDb = globalThis as typeof globalThis & {
@@ -360,6 +365,85 @@ const SCHEMA_DDL = `
     );
     CREATE INDEX IF NOT EXISTS assistant_chat_events_user_created_idx
       ON assistant_chat_events(user_id, created_at);
+    CREATE TABLE IF NOT EXISTS orders (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES "user"(id) ON DELETE RESTRICT,
+      product_code text NOT NULL,
+      product_snapshot jsonb NOT NULL,
+      amount_idr integer NOT NULL,
+      status text NOT NULL,
+      payer_name text,
+      payer_email text,
+      payer_phone text,
+      guardian_ack_at timestamptz,
+      project text NOT NULL DEFAULT 'osn-ai',
+      paid_at timestamptz,
+      paid_late boolean NOT NULL DEFAULT false,
+      fulfilled_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS orders_user_created_idx ON orders(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS orders_status_created_idx ON orders(status, created_at);
+    CREATE TABLE IF NOT EXISTS piti_payments (
+      id text PRIMARY KEY,
+      order_id text NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+      attempt integer NOT NULL,
+      idempotency_key text NOT NULL UNIQUE,
+      mode text NOT NULL,
+      method text,
+      status text NOT NULL,
+      amount integer NOT NULL,
+      fee integer,
+      net integer,
+      checkout_url text NOT NULL,
+      expires_at timestamptz,
+      paid_at timestamptz,
+      paid_late boolean NOT NULL DEFAULT false,
+      review_reason text,
+      raw jsonb,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS piti_payments_order_attempt_idx
+      ON piti_payments(order_id, attempt);
+    CREATE TABLE IF NOT EXISTS entitlement_grants (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES "user"(id) ON DELETE RESTRICT,
+      order_id text NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+      kind text NOT NULL,
+      amount integer NOT NULL,
+      starts_at timestamptz NOT NULL,
+      ends_at timestamptz NOT NULL,
+      source text NOT NULL,
+      reversed_at timestamptz,
+      reversal_reason text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS entitlement_grants_order_kind_idx
+      ON entitlement_grants(order_id, kind);
+    CREATE TABLE IF NOT EXISTS webhook_events (
+      id text PRIMARY KEY,
+      type text NOT NULL,
+      mode text NOT NULL,
+      payment_id text,
+      signature_ok boolean NOT NULL DEFAULT true,
+      received_at timestamptz NOT NULL DEFAULT now(),
+      processed_at timestamptz,
+      status text NOT NULL,
+      error text,
+      raw jsonb NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS refunds (
+      id text PRIMARY KEY,
+      order_id text NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+      amount integer NOT NULL,
+      status text NOT NULL,
+      reason text,
+      requested_by text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
     CREATE TABLE IF NOT EXISTS trakteer_payments (
       order_id text PRIMARY KEY,
       user_id text REFERENCES "user"(id) ON DELETE SET NULL,
@@ -399,6 +483,9 @@ async function createDb(): Promise<AppDb> {
     const client = dataDir ? new PGlite(dataDir) : new PGlite();
     await client.waitReady;
     await client.exec(SCHEMA_DDL);
+    const pgTz =
+      process.env.PGLITE_SESSION_TIMEZONE?.trim().replace(/'/g, "") || "UTC";
+    await client.exec(`SET TIME ZONE '${pgTz}'`);
     return drizzlePglite(client, { schema });
   }
 
@@ -407,6 +494,7 @@ async function createDb(): Promise<AppDb> {
   // Full idempotent bootstrap: works on both a fresh, empty database and an
   // existing production one (every statement is IF NOT EXISTS / additive).
   await client.unsafe(SCHEMA_DDL);
+  await client.unsafe("SET TIME ZONE 'UTC'");
   return drizzlePg(client, { schema });
 }
 

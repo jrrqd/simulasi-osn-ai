@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { getDb } from "@/db";
+import { getDb, type DbExecutor } from "@/db";
 import { user } from "@/db/schema";
 import { isUserType, type UserType } from "@/lib/user/user-type";
 
@@ -50,6 +50,7 @@ export async function grantVipMembership(
   userId: string,
   days: number = VIP_DURATION_DAYS,
   now: Date = new Date(),
+  options?: { db?: DbExecutor; lockUser?: boolean },
 ): Promise<
   | { ok: true; userType: "vip"; vipExpiresAt: Date }
   | { ok: false; error: string }
@@ -57,10 +58,18 @@ export async function grantVipMembership(
   if (!Number.isFinite(days) || days <= 0) {
     return { ok: false, error: "Durasi VIP tidak valid" };
   }
-  const db = await getDb();
-  const row = await db.query.user.findFirst({
-    where: eq(user.id, userId),
-  });
+  const db = options?.db ?? (await getDb());
+  const row = options?.lockUser
+    ? (
+        await db
+          .select()
+          .from(user)
+          .where(eq(user.id, userId))
+          .for("update")
+      )[0]
+    : await db.query.user.findFirst({
+        where: eq(user.id, userId),
+      });
   if (!row) {
     return { ok: false, error: "User tidak ditemukan" };
   }
@@ -68,13 +77,7 @@ export async function grantVipMembership(
     return { ok: false, error: "Akun admin tidak memakai VIP berjangka" };
   }
 
-  const base =
-    row.userType === "vip" &&
-    row.vipExpiresAt &&
-    row.vipExpiresAt.getTime() > now.getTime()
-      ? row.vipExpiresAt
-      : now;
-  const vipExpiresAt = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+  const vipExpiresAt = extendVipExpiresAt(row, days, now);
 
   await db
     .update(user)
@@ -86,6 +89,52 @@ export async function grantVipMembership(
     .where(eq(user.id, userId));
 
   return { ok: true, userType: "vip", vipExpiresAt };
+}
+
+export function extendVipExpiresAt(
+  row: { userType: string; vipExpiresAt: Date | null },
+  days: number,
+  now: Date,
+): Date {
+  const base =
+    row.userType === "vip" &&
+    row.vipExpiresAt &&
+    row.vipExpiresAt.getTime() > now.getTime()
+      ? row.vipExpiresAt
+      : now;
+  return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+/** Shorten an active VIP window by `days` (refunds); floor is `now`. */
+export async function revokeVipDays(
+  userId: string,
+  days: number,
+  now: Date = new Date(),
+): Promise<{ ok: true; vipExpiresAt: Date | null } | { ok: false; error: string }> {
+  if (!Number.isFinite(days) || days <= 0) {
+    return { ok: false, error: "Durasi tidak valid" };
+  }
+  const db = await getDb();
+  const row = await db.query.user.findFirst({
+    where: eq(user.id, userId),
+  });
+  if (!row) {
+    return { ok: false, error: "User tidak ditemukan" };
+  }
+  if (row.userType !== "vip" || !row.vipExpiresAt) {
+    return { ok: true, vipExpiresAt: null };
+  }
+  const ms = days * 24 * 60 * 60 * 1000;
+  const next = new Date(row.vipExpiresAt.getTime() - ms);
+  const vipExpiresAt =
+    next.getTime() <= now.getTime() ? null : next;
+  const patch: Partial<typeof user.$inferInsert> = {
+    updatedAt: now,
+    vipExpiresAt,
+    userType: vipExpiresAt ? "vip" : "free",
+  };
+  await db.update(user).set(patch).where(eq(user.id, userId));
+  return { ok: true, vipExpiresAt };
 }
 
 /** @deprecated Prefer grantVipMembership for paid upgrades. */
