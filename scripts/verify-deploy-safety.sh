@@ -31,6 +31,8 @@ EOF
 cat >"$TMP/new-bad.conf" <<'EOF'
 server {
     include /etc/nginx/snippets/ichireport.conf;
+    # include /etc/nginx/snippets/stetoradr.conf;
+    include /etc/nginx/snippets/stetoradr.conf.backup;
     location / { return 301 /x; }
 }
 EOF
@@ -63,6 +65,12 @@ if ! grep -q 'Skipping nginx config' <<<"$OUT"; then
   exit 1
 fi
 echo "  default dry-run skips nginx write"
+grep -Fq -- '--exclude .env*' <<<"$OUT"
+grep -Fq 'Skipping domain root page' <<<"$OUT"
+if grep -Fq '/tmp/osnai-build.env' "$DEPLOY"; then
+  echo "Deploy must not write production secrets to a shared file" >&2
+  exit 1
+fi
 
 echo "==> DRY_RUN with DEPLOY_NGINX=1 mentions guard"
 OUT_NGINX="$(SKIP_WHATS_NEW_CHECK=1 DRY_RUN=1 DEPLOY_NGINX=1 bash "$DEPLOY" 2>&1)" || true

@@ -19,7 +19,7 @@ set -euo pipefail
 # Before syncing, verifies src/lib/whats-new.ts when shipping new changes.
 # Override: SKIP_WHATS_NEW_CHECK=1
 
-REMOTE="${REMOTE:-ubuntu@43.134.182.44}"
+REMOTE="${REMOTE:-radr.nxtdev.xyz}"
 BUILD=/opt/osnai-build
 APP=/var/www/osnai
 ROOT_PAGE=/var/www/radr-root
@@ -35,7 +35,10 @@ RSYNC_EXCLUDES=(
   --exclude .next
   --exclude .git
   --exclude .data
-  --exclude .env.local
+  --exclude '.env*'
+  --exclude '*.pem'
+  --exclude '*.key'
+  --exclude .tmp
 )
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -112,7 +115,18 @@ echo "==> Syncing source to ${REMOTE}:${BUILD}"
 do_rsync -az --delete "${RSYNC_EXCLUDES[@]}" ./ "$REMOTE:$BUILD/"
 
 echo "==> Installing deps and building on remote"
-do_ssh "cd $BUILD && npm ci && set -a && sudo grep -v '^#' /etc/osnai/env | sudo tee /tmp/osnai-build.env > /dev/null && . /tmp/osnai-build.env && sudo rm -f /tmp/osnai-build.env && set +a && NEXT_PUBLIC_BASE_PATH=/simosnai npm run build"
+do_ssh "bash -s -- '$BUILD'" <<'BUILD_SCRIPT'
+set -eo pipefail
+cd "$1"
+npm ci
+# Keep secrets out of shared /tmp and out of process arguments.
+build_env="$(sudo cat /etc/osnai/env)"
+set -a
+source /dev/stdin <<< "$build_env"
+set +a
+unset build_env
+NEXT_PUBLIC_BASE_PATH=/simosnai npm run build
+BUILD_SCRIPT
 
 echo "==> Promoting ${BUILD} -> ${APP}"
 do_ssh "\
