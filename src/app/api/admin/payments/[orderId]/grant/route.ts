@@ -1,10 +1,6 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
-import { getDb } from "@/db";
-import { entitlementGrants, orders } from "@/db/schema";
+import { grantOrderManually } from "@/lib/payments/piti/fulfill";
 import { requireApiAdmin } from "@/lib/api";
-import { grantVipMembership } from "@/lib/user/set-user-type";
 
 export async function POST(
   req: NextRequest,
@@ -26,46 +22,7 @@ export async function POST(
     return Response.json({ error: "Alasan wajib diisi" }, { status: 400 });
   }
 
-  const db = await getDb();
-  const order = await db.query.orders.findFirst({
-    where: eq(orders.id, orderId),
-  });
-  if (!order) {
-    return Response.json({ error: "Not found" }, { status: 404 });
-  }
-
-  const vipDays = order.productSnapshot.vipDays;
-  const now = new Date();
-  await db
-    .insert(entitlementGrants)
-    .values({
-      id: nanoid(),
-      userId: order.userId,
-      orderId: order.id,
-      kind: "vip_days",
-      amount: vipDays,
-      startsAt: now,
-      endsAt: new Date(now.getTime() + vipDays * 24 * 60 * 60 * 1000),
-      source: "admin",
-    })
-    .onConflictDoNothing({
-      target: [entitlementGrants.orderId, entitlementGrants.kind],
-    });
-
-  const granted = await grantVipMembership(order.userId, vipDays, now);
-  await db
-    .update(orders)
-    .set({
-      status: "paid",
-      fulfilledAt: now,
-      paidAt: now,
-      updatedAt: now,
-    })
-    .where(eq(orders.id, orderId));
-
-  return Response.json({
-    ok: true,
-    reason,
-    grant: granted,
-  });
+  const result = await grantOrderManually(orderId);
+  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  return Response.json({ ...result, reason });
 }

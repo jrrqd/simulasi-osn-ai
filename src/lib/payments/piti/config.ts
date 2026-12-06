@@ -32,15 +32,15 @@ export function testAllowedEmails(): Set<string> {
   );
 }
 
-/** In test mode, only admins, test-tier users, or allowlisted emails see checkout. */
+/** In test mode, only test-tier students or allowlisted students see checkout. */
 export function userCanAccessPitiCheckout(user: {
   email: string;
   userType: string;
   role: string;
 }): boolean {
-  if (!isPitiEnabled()) return false;
+  if (!isPitiEnabled() || user.role === "admin") return false;
   if (getPitiMode() === "live") return true;
-  if (user.role === "admin" || user.userType === "test") return true;
+  if (user.userType === "test") return true;
   return testAllowedEmails().has(user.email.trim().toLowerCase());
 }
 

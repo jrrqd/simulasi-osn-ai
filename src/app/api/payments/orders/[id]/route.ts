@@ -1,13 +1,10 @@
 import { NextRequest } from "next/server";
-import { requireApiUser } from "@/lib/api";
+import { rateLimit, requireApiUser } from "@/lib/api";
 import {
   getOrderForUser,
   reconcilePendingOrderIfStale,
   startNewPaymentAttempt,
 } from "@/lib/payments/orders";
-import { fulfillPaidPayment } from "@/lib/payments/piti/fulfill";
-import { getPitiPayment } from "@/lib/payments/piti/client";
-import { pitiPaymentsConfigured } from "@/lib/payments/piti/config";
 
 export async function GET(
   req: NextRequest,
@@ -17,28 +14,12 @@ export async function GET(
   if ("error" in authResult) return authResult.error;
 
   const { id } = await ctx.params;
+  if (!rateLimit(`piti-poll:${authResult.user.id}`, 30, 60_000)) {
+    return Response.json({ error: "Too many requests" }, { status: 429 });
+  }
   const found = await reconcilePendingOrderIfStale(id, authResult.user.id);
   if (!found) {
     return Response.json({ error: "Not found" }, { status: 404 });
-  }
-
-  if (
-    found.order.status === "pending" &&
-    found.payment &&
-    pitiPaymentsConfigured()
-  ) {
-    const remote = await getPitiPayment(found.payment.id);
-    if (
-      remote.ok &&
-      remote.payment.status === "paid" &&
-      found.order.status === "pending"
-    ) {
-      await fulfillPaidPayment(remote.payment);
-      const refreshed = await getOrderForUser(id, authResult.user.id);
-      if (refreshed) {
-        return formatOrderResponse(refreshed);
-      }
-    }
   }
 
   return formatOrderResponse(found);
@@ -60,10 +41,13 @@ export async function POST(
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  if (body.action === "new_payment") {
+  if (body?.action === "new_payment") {
+    if (!rateLimit(`piti-order:${authResult.user.id}`, 5, 60_000)) {
+      return Response.json({ error: "Too many requests" }, { status: 429 });
+    }
     const result = await startNewPaymentAttempt(id, authResult.user.id);
     if (!result.ok) {
-      return Response.json({ error: result.error }, { status: 400 });
+      return Response.json({ error: result.error }, { status: "status" in result ? result.status : 400 });
     }
     return Response.json({
       checkoutUrl: result.checkoutUrl,

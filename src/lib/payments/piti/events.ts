@@ -19,6 +19,7 @@ export function isHandledPitiWebhookType(type: string): boolean {
 export function parsePitiWebhookEvent(
   body: Record<string, unknown>,
 ): PitiWebhookEvent | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const id = typeof body.id === "string" ? body.id : "";
   const type = typeof body.type === "string" ? body.type : "";
   const mode = typeof body.mode === "string" ? body.mode : "";
@@ -31,6 +32,8 @@ export function parsePitiWebhookEvent(
 }
 
 export function paymentIdFromEvent(event: PitiWebhookEvent): string | null {
-  const id = event.data.id;
+  const id = event.type.startsWith("refund.")
+    ? event.data.payment_id ?? event.data.id
+    : event.data.id;
   return typeof id === "string" && id.length > 0 ? id : null;
 }

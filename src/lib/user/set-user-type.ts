@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import { getDb, type DbExecutor } from "@/db";
 import { user } from "@/db/schema";
 import { isUserType, type UserType } from "@/lib/user/user-type";
@@ -109,15 +109,13 @@ export function extendVipExpiresAt(
 export async function revokeVipDays(
   userId: string,
   days: number,
-  now: Date = new Date(),
+  now: Date,
+  db: DbExecutor,
 ): Promise<{ ok: true; vipExpiresAt: Date | null } | { ok: false; error: string }> {
   if (!Number.isFinite(days) || days <= 0) {
     return { ok: false, error: "Durasi tidak valid" };
   }
-  const db = await getDb();
-  const row = await db.query.user.findFirst({
-    where: eq(user.id, userId),
-  });
+  const [row] = await db.select().from(user).where(eq(user.id, userId)).for("update");
   if (!row) {
     return { ok: false, error: "User tidak ditemukan" };
   }
@@ -169,8 +167,9 @@ export async function expireVipIfNeeded(
         vipExpiresAt: null,
         updatedAt: now,
       })
-      .where(eq(user.id, userId));
-    return "free";
+      .where(and(eq(user.id, userId), eq(user.userType, "vip"), lte(user.vipExpiresAt, now)));
+    const current = await db.query.user.findFirst({ where: eq(user.id, userId) });
+    return current ? (current.userType as UserType) : null;
   }
   return isUserType(row.userType) ? row.userType : "free";
 }

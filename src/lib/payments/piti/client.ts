@@ -52,6 +52,7 @@ async function pitiFetch(
   try {
     return await fetch(`${getPitiApiBase()}${path}`, {
       ...rest,
+      redirect: "error",
       headers,
       signal: controller.signal,
     });
@@ -60,11 +61,13 @@ async function pitiFetch(
   }
 }
 
-function parsePayment(json: Record<string, unknown>): PitiPaymentRecord {
+function parsePayment(json: Record<string, unknown>): PitiPaymentRecord | null {
+  if (!json || typeof json.id !== "string" || !Number.isSafeInteger(json.amount)) return null;
   const mode =
     json.mode === "live" || json.mode === "test"
       ? json.mode
-      : getPitiMode();
+      : null;
+  if (!mode || mode !== getPitiMode()) return null;
   return {
     id: String(json.id ?? ""),
     status: String(json.status ?? "pending") as PitiPaymentStatus,
@@ -131,7 +134,8 @@ export async function createPitiPayment(input: {
     return { ok: false, status: res.status, error: err };
   }
   const payment = parsePayment(json);
-  if (!payment.id || !payment.checkout_url) {
+  if (!payment?.id || !payment.checkout_url || !/^https:\/\//i.test(payment.checkout_url) ||
+      payment.amount !== input.amount || payment.reference !== input.reference) {
     return { ok: false, status: 502, error: "invalid_piti_response" };
   }
   return { ok: true, payment, raw: json };
@@ -153,7 +157,7 @@ export async function getPitiPayment(
     return { ok: false, status: res.status, error: err };
   }
   const payment = parsePayment(json);
-  if (!payment.id) {
+  if (!payment || payment.id !== paymentId) {
     return { ok: false, status: 502, error: "invalid_piti_response" };
   }
   return { ok: true, payment, raw: json };

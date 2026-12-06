@@ -1,4 +1,5 @@
-import { and, desc, eq } from "drizzle-orm";
+import { fulfillPaidPayment } from "@/lib/payments/piti/fulfill";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getDb } from "@/db";
 import { orders, pitiPayments, user } from "@/db/schema";
@@ -12,6 +13,7 @@ import {
 } from "@/lib/payments/piti/client";
 import {
   getPitiMode,
+  userCanAccessPitiCheckout,
   isPitiEnabled,
   PITI_PAYMENT_EXPIRES_SEC,
   pitiPaymentsConfigured,
@@ -69,7 +71,7 @@ async function latestOpenOrder(
       .where(eq(pitiPayments.orderId, row.id))
       .orderBy(desc(pitiPayments.attempt))
       .limit(1);
-    if (pay?.expiresAt && pay.expiresAt.getTime() > now.getTime()) {
+    if (pay?.mode === getPitiMode() && pay.expiresAt && pay.expiresAt.getTime() > now.getTime()) {
       return { order: row, payment: pay };
     }
   }
@@ -103,6 +105,7 @@ export async function createCheckoutOrder(
     return { ok: false, error: "User tidak ditemukan", status: 404 };
   }
 
+  if (!userCanAccessPitiCheckout(account)) return { ok: false, error: "Forbidden", status: 403 };
   const now = new Date();
   const existing = await latestOpenOrder(
     input.userId,
@@ -190,7 +193,7 @@ export async function createCheckoutOrder(
   await db
     .update(orders)
     .set({ status: "pending", updatedAt: now })
-    .where(eq(orders.id, orderId));
+    .where(and(eq(orders.id, orderId), eq(orders.status, "created"), isNull(orders.fulfilledAt)));
 
   return {
     ok: true,
@@ -245,35 +248,27 @@ export async function reconcilePendingOrderIfStale(
   if (!found?.payment || found.order.status !== "pending") {
     return found;
   }
-  const ageMs = Date.now() - found.order.updatedAt.getTime();
-  if (ageMs < 30_000 || !pitiPaymentsConfigured()) {
-    return found;
-  }
+  if (!pitiPaymentsConfigured() || found.payment.mode !== getPitiMode() ||
+      Date.now() - found.payment.updatedAt.getTime() < 30_000) return found;
   const remote = await getPitiPayment(found.payment.id);
-  if (!remote.ok) return found;
-
-  const db = await getDb();
-  const now = new Date();
-  await db
-    .update(pitiPayments)
-    .set({
-      status: remote.payment.status,
-      paidAt: remote.payment.paid_at
-        ? new Date(remote.payment.paid_at)
-        : null,
-      paidLate: remote.payment.paid_late ?? false,
-      updatedAt: now,
-    })
-    .where(eq(pitiPayments.id, found.payment.id));
-
-  if (remote.payment.status === "expired") {
-    await db
-      .update(orders)
-      .set({ status: "expired", updatedAt: now })
-      .where(eq(orders.id, orderId));
-    found.order.status = "expired";
+  if (!remote.ok || remote.payment.reference !== orderId ||
+      remote.payment.amount !== found.order.amountIdr) return found;
+  if (remote.payment.status === "paid") {
+    await fulfillPaidPayment(remote.payment);
+  } else if (["pending", "expired", "failed"].includes(remote.payment.status)) {
+    const db = await getDb();
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      const [current] = await tx.update(orders)
+        .set({ status: remote.payment.status, updatedAt: now })
+        .where(and(eq(orders.id, orderId), eq(orders.status, "pending"),
+          eq(orders.updatedAt, found.order.updatedAt), isNull(orders.fulfilledAt)))
+        .returning();
+      if (current) await tx.update(pitiPayments)
+        .set({ status: remote.payment.status, updatedAt: now })
+        .where(eq(pitiPayments.id, found.payment!.id));
+    });
   }
-
   return getOrderForUser(orderId, userId);
 }
 
@@ -283,7 +278,7 @@ export async function startNewPaymentAttempt(orderId: string, userId: string) {
     where: and(eq(orders.id, orderId), eq(orders.userId, userId)),
   });
   if (!row) return { ok: false as const, error: "Order tidak ditemukan" };
-  if (row.status !== "expired" && row.status !== "failed") {
+  if (row.fulfilledAt || !row.guardianAckAt || (row.status !== "expired" && row.status !== "failed")) {
     return { ok: false as const, error: "Order masih aktif" };
   }
 
@@ -298,7 +293,10 @@ export async function startNewPaymentAttempt(orderId: string, userId: string) {
   const account = await db.query.user.findFirst({
     where: eq(user.id, userId),
   });
-  if (!account) return { ok: false as const, error: "User tidak ditemukan" };
+  if (!account || !userCanAccessPitiCheckout(account) || !pitiPaymentsConfigured() ||
+      lastPay?.mode !== getPitiMode()) {
+    return { ok: false as const, error: "Forbidden", status: 403 };
+  }
 
   const pitiResult = await createPitiPayment({
     amount: row.amountIdr,
@@ -338,10 +336,11 @@ export async function startNewPaymentAttempt(orderId: string, userId: string) {
     expiresAt,
     raw,
   });
-  await db
-    .update(orders)
+  const [changed] = await db.update(orders)
     .set({ status: "pending", updatedAt: new Date() })
-    .where(eq(orders.id, orderId));
+    .where(and(eq(orders.id, orderId), eq(orders.status, row.status), isNull(orders.fulfilledAt)))
+    .returning();
+  if (!changed) return { ok: false as const, error: "Status order berubah", status: 409 };
 
   return {
     ok: true as const,

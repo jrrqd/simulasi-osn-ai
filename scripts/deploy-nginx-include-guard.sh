@@ -19,25 +19,22 @@ if [[ ! -f "$live" ]]; then
   exit 0
 fi
 
-mapfile -t live_includes < <(grep -E '^[[:space:]]*include[[:space:]]+' "$live" \
-  | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//;s/;$//')
-
-if [[ ${#live_includes[@]} -eq 0 ]]; then
-  exit 0
-fi
-
-dropped=()
-for inc in "${live_includes[@]}"; do
-  [[ -z "$inc" ]] && continue
-  if ! grep -qF "$inc" "$new"; then
-    dropped+=("$inc")
-  fi
-done
-
-if [[ ${#dropped[@]} -gt 0 ]]; then
-  echo "deploy-nginx-include-guard: refusing to deploy nginx — would drop ${#dropped[@]} include(s) from live config:" >&2
-  printf '  - %s\n' "${dropped[@]}" >&2
-  exit 1
-fi
-
-echo "deploy-nginx-include-guard: ok (${#live_includes[@]} live include line(s) preserved in candidate)"
+# Compare active directives exactly. Comments and path prefixes do not count.
+awk '
+  function directive(line) {
+    sub(/#.*/, "", line)
+    gsub(/[[:space:]]+/, " ", line)
+    sub(/^ /, "", line)
+    sub(/ *; *$/, "", line)
+    return line
+  }
+  /^[[:space:]]*include[[:space:]]+/ {
+    if (FILENAME == ARGV[1]) candidate[directive($0)] = 1
+    else if (!(directive($0) in candidate)) {
+      print "Missing nginx directive: " $0 > "/dev/stderr"
+      missing = 1
+    }
+  }
+  END { exit missing ? 1 : 0 }
+' "$new" "$live"
+echo "deploy-nginx-include-guard: all live includes preserved"

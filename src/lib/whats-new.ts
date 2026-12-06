@@ -19,6 +19,14 @@ export type WhatsNewItem = {
  */
 export const WHATS_NEW: WhatsNewItem[] = [
   {
+    id: "2026-12-06-vip-security",
+    at: "2026-12-06T16:30:00+07:00",
+    tag: "Keamanan",
+    title: "Perlindungan akun dan masa aktif VIP",
+    story:
+      "Kami memperketat pemeriksaan akses admin dan pembayaran. Jika pemberitahuan pembayaran atau pengembalian dana masuk berulang kali, masa aktif VIP hanya berubah sekali untuk pesanan yang sama.",
+  },
+  {
     id: "2026-10-18-platform-perf-ux-security",
     at: "2026-10-18T17:20:00+07:00",
     tag: "Platform",

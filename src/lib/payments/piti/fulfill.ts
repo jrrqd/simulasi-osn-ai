@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getDb } from "@/db";
 import {
@@ -29,6 +29,15 @@ export function validatePaidPaymentAgainstOrder(
   if (payment.status !== "paid") {
     return { ok: false, reason: "payment_not_paid" };
   }
+  return validateBinding(order, payment, pitiRow, expectedMode);
+}
+
+function validateBinding(
+  order: typeof orders.$inferSelect,
+  payment: PitiPaymentRecord,
+  pitiRow: typeof pitiPayments.$inferSelect | undefined,
+  expectedMode: ReturnType<typeof getPitiMode>,
+): { ok: true } | { ok: false; reason: string } {
   if (payment.reference !== order.id) {
     return { ok: false, reason: "reference_mismatch" };
   }
@@ -38,8 +47,11 @@ export function validatePaidPaymentAgainstOrder(
   if (payment.mode !== expectedMode) {
     return { ok: false, reason: "mode_mismatch" };
   }
-  if (!pitiRow || pitiRow.id !== payment.id) {
+  if (!pitiRow || pitiRow.id !== payment.id || pitiRow.orderId !== order.id) {
     return { ok: false, reason: "piti_payment_unknown" };
+  }
+  if (pitiRow.mode !== expectedMode || pitiRow.amount !== order.amountIdr || payment.review_reason) {
+    return { ok: false, reason: "payment_needs_review" };
   }
   return { ok: true };
 }
@@ -53,12 +65,12 @@ export async function markOrderNeedsReview(
   await db
     .update(orders)
     .set({ status: "needs_review", updatedAt: new Date() })
-    .where(eq(orders.id, orderId));
+    .where(and(eq(orders.id, orderId), isNull(orders.fulfilledAt), ne(orders.status, "refunded")));
   if (paymentId) {
     await db
       .update(pitiPayments)
       .set({ reviewReason: reason, updatedAt: new Date() })
-      .where(eq(pitiPayments.id, paymentId));
+      .where(and(eq(pitiPayments.id, paymentId), eq(pitiPayments.orderId, orderId)));
   }
 }
 
@@ -119,7 +131,7 @@ export async function fulfillPaidPayment(
     if (!locked) {
       throw new Error("order_missing");
     }
-    if (locked.fulfilledAt) {
+    if (locked.fulfilledAt || locked.status === "refunded" || locked.status === "cancelled") {
       alreadyFulfilled = true;
       return;
     }
@@ -146,9 +158,6 @@ export async function fulfillPaidPayment(
         startsAt: now,
         endsAt,
         source: "piti",
-      })
-      .onConflictDoNothing({
-        target: [entitlementGrants.orderId, entitlementGrants.kind],
       });
 
     await tx
@@ -209,39 +218,70 @@ export async function handleRefundSucceeded(
     return { ok: false, reason: "order_not_found", permanent: true };
   }
 
-  const grant = await db.query.entitlementGrants.findFirst({
-    where: eq(entitlementGrants.orderId, order.id),
+  const pay = await db.query.pitiPayments.findFirst({
+    where: eq(pitiPayments.id, payment.id),
   });
-  const now = new Date();
-
-  await db.transaction(async (tx) => {
-    await tx
-      .update(orders)
-      .set({ status: "refunded", updatedAt: now })
-      .where(eq(orders.id, order.id));
-    await tx
-      .insert(refunds)
-      .values({
-        id: refundId,
-        orderId: order.id,
-        amount: payment.amount,
-        status: "succeeded",
-      })
-      .onConflictDoNothing();
-    if (grant && !grant.reversedAt) {
-      await tx
-        .update(entitlementGrants)
-        .set({
-          reversedAt: now,
-          reversalReason: "refund_succeeded",
-        })
-        .where(eq(entitlementGrants.id, grant.id));
-    }
-  });
-
-  if (grant && grant.kind === "vip_days") {
-    await revokeVipDays(order.userId, grant.amount, now);
+  const check = validateBinding(order, payment, pay, getPitiMode());
+  if (!check.ok) {
+    return { ok: false, reason: check.reason, permanent: true, orderId: order.id };
   }
+  if (payment.status !== "refunded") {
+    return { ok: false, reason: "refund_not_confirmed", permanent: false, orderId: order.id };
+  }
+  return db.transaction(async (tx): Promise<FulfillResult> => {
+    const [locked] = await tx.select().from(orders)
+      .where(eq(orders.id, order.id)).for("update");
+    if (!locked) throw new Error("order_missing");
+    if (locked.status === "refunded") {
+      return { ok: true, alreadyFulfilled: true, orderId: order.id };
+    }
+    // A refund for another payment attempt must not reverse the paid attempt.
+    const [paid] = await tx.select().from(pitiPayments).where(and(
+      eq(pitiPayments.orderId, order.id), eq(pitiPayments.status, "paid"),
+      ne(pitiPayments.id, payment.id),
+    )).limit(1);
+    if (paid) return { ok: false, reason: "different_paid_attempt", permanent: true, orderId: order.id };
 
-  return { ok: true, alreadyFulfilled: false, orderId: order.id };
+    const now = new Date();
+    const [grant] = await tx.update(entitlementGrants)
+      .set({ reversedAt: now, reversalReason: "refund_succeeded" })
+      .where(and(eq(entitlementGrants.orderId, order.id),
+        eq(entitlementGrants.kind, "vip_days"), isNull(entitlementGrants.reversedAt)))
+      .returning();
+    if (grant) {
+      const result = await revokeVipDays(locked.userId, grant.amount, now, tx);
+      if (!result.ok) throw new Error(result.error);
+    }
+    await tx.insert(refunds).values({
+      id: refundId, orderId: order.id, amount: payment.amount, status: "succeeded",
+    });
+    await tx.update(pitiPayments).set({ status: "refunded", updatedAt: now })
+      .where(eq(pitiPayments.id, payment.id));
+    await tx.update(orders).set({ status: "refunded", updatedAt: now })
+      .where(eq(orders.id, order.id));
+    return { ok: true, alreadyFulfilled: false, orderId: order.id };
+  });
+}
+
+export async function grantOrderManually(orderId: string) {
+  const db = await getDb();
+  return db.transaction(async (tx) => {
+    const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+    if (!order) return { ok: false, status: 404, error: "Order tidak ditemukan" } as const;
+    if (order.fulfilledAt || ["paid", "refunded", "cancelled"].includes(order.status)) {
+      return { ok: false, status: 409, error: "Order sudah selesai" } as const;
+    }
+    const now = new Date();
+    const days = order.productSnapshot.vipDays;
+    const grant = await grantVipMembership(order.userId, days, now, { db: tx, lockUser: true });
+    if (!grant.ok) return { ok: false, status: 409, error: grant.error } as const;
+    await tx.insert(entitlementGrants).values({
+      id: nanoid(), userId: order.userId, orderId, kind: "vip_days", amount: days,
+      startsAt: now, endsAt: grant.vipExpiresAt, source: "admin",
+    });
+    await tx.update(orders).set({
+      status: "paid", fulfilledAt: now, paidAt: now, updatedAt: now,
+    }).where(eq(orders.id, orderId));
+    return { ok: true, grant } as const;
+  });
 }
