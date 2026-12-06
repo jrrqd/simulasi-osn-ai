@@ -1,7 +1,8 @@
+import { getPitiMode } from "@/lib/payments/piti/config";
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { pitiPayments } from "@/db/schema";
+import { orders, pitiPayments } from "@/db/schema";
 import { requireApiAdmin } from "@/lib/api";
 import { createPitiRefund } from "@/lib/payments/piti/client";
 
@@ -26,19 +27,23 @@ export async function POST(
   }
 
   const db = await getDb();
-  const [pay] = await db
-    .select()
+  const candidates = await db
+    .select({ id: pitiPayments.id })
     .from(pitiPayments)
-    .where(eq(pitiPayments.orderId, orderId))
-    .limit(1);
-  if (!pay) {
+    .innerJoin(orders, eq(orders.id, pitiPayments.orderId))
+    .where(and(eq(pitiPayments.orderId, orderId), eq(pitiPayments.mode, getPitiMode()),
+      eq(pitiPayments.status, "paid"), eq(orders.status, "paid"),
+      eq(pitiPayments.amount, orders.amountIdr)))
+    .limit(2);
+  const [pay] = candidates;
+  if (candidates.length !== 1) {
     return Response.json({ error: "No piti payment" }, { status: 400 });
   }
 
   const result = await createPitiRefund({
     paymentId: pay.id,
     reason,
-    idempotencyKey: `osn-refund:${orderId}:${Date.now()}`,
+    idempotencyKey: `osn-refund:${orderId}:${pay.id}`,
   });
   if (!result.ok) {
     return Response.json({ error: result.error }, { status: result.status });

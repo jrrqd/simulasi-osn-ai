@@ -130,24 +130,26 @@ export async function POST(req: NextRequest) {
     });
     console.warn("[trakteer] no user for email", {
       orderId: event.orderId,
-      email,
     });
     return Response.json({
       ok: true,
       orphan: true,
       reason: "user_not_found",
-      email,
     });
   }
 
-  const granted = await grantVipMembership(account.id);
-  await db.insert(trakteerPayments).values({
-    orderId: event.orderId,
-    userId: account.id,
-    amountIdr: event.amountIdr,
-    supporterMessage: event.message || null,
-    raw: body,
+  const granted = await db.transaction(async (tx) => {
+    const [claim] = await tx.insert(trakteerPayments).values({
+      orderId: event.orderId,
+      userId: account.id,
+      amountIdr: event.amountIdr,
+      supporterMessage: event.message || null,
+      raw: body,
+    }).onConflictDoNothing().returning();
+    if (!claim) return null;
+    return grantVipMembership(account.id, undefined, new Date(), { db: tx, lockUser: true });
   });
+  if (!granted) return Response.json({ ok: true, duplicate: true });
 
   if (granted.ok) {
     void sendVipConfirmationEmail({

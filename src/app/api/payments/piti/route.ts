@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -46,23 +47,14 @@ export async function POST(req: NextRequest) {
     if (
       rateLimit(`piti-sig-fail:${clientIp(req)}`, 30, 60_000)
     ) {
-      const db = await getDb();
       try {
-        const partial = JSON.parse(raw || "{}") as Record<string, unknown>;
-        const id = typeof partial.id === "string" ? partial.id : `bad-${Date.now()}`;
-        await db
-          .insert(webhookEvents)
-          .values({
-            id,
-            type: String(partial.type ?? "unknown"),
-            mode: String(partial.mode ?? "unknown"),
-            paymentId: null,
-            signatureOk: false,
-            status: "error",
-            error: sig.reason,
-            raw: partial,
-          })
-          .onConflictDoNothing();
+        const db = await getDb();
+        // Never reserve a provider event ID or retain an unauthenticated body.
+        await db.insert(webhookEvents).values({
+          id: `invalid-${randomUUID()}`,
+          type: "unknown", mode: "unknown", signatureOk: false,
+          status: "error", error: sig.reason, raw: {},
+        });
       } catch {
         // ignore logging failures
       }
@@ -142,7 +134,11 @@ export async function POST(req: NextRequest) {
     return Response.json({ ok: true, ignored: true, reason: "no_payment_id" });
   }
 
-  const remote = await getPitiPayment(paymentId);
+  const remote = await getPitiPayment(paymentId).catch(() => null);
+  if (!remote) {
+    await mark("error", "upstream_unavailable");
+    return Response.json({ error: "Upstream error" }, { status: 500 });
+  }
   if (!remote.ok) {
     await mark("error", remote.error);
     return Response.json({ error: "Upstream error" }, { status: 500 });
@@ -170,14 +166,20 @@ export async function POST(req: NextRequest) {
         remote.payment,
         refundId,
       );
+      if (!result.ok) {
+        await mark(result.permanent ? "processed" : "error", result.reason);
+        return result.permanent
+          ? Response.json({ ok: true, needs_review: true })
+          : Response.json({ error: "Refund not confirmed" }, { status: 500 });
+      }
       await mark("processed");
       return Response.json({ ok: true, orderId: result.orderId });
     }
 
     await mark("ignored");
     return Response.json({ ok: true, ignored: true });
-  } catch (err) {
-    console.error("[piti-webhook] handler error", err);
+  } catch {
+    console.error("[piti-webhook] handler error");
     await mark("error", "handler_exception");
     return Response.json({ error: "Internal error" }, { status: 500 });
   }

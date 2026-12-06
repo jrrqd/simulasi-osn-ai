@@ -28,12 +28,7 @@ export async function sendTransactionalEmail(
 ): Promise<{ ok: true } | { ok: false; error: string; skipped?: boolean }> {
   const client = getResendClient();
   if (!client) {
-    console.warn(
-      "[email] RESEND_API_KEY missing — skipped send:",
-      input.subject,
-      "→",
-      input.to,
-    );
+    console.warn("[email] RESEND_API_KEY missing, delivery skipped");
     return { ok: false, error: "RESEND_API_KEY not configured", skipped: true };
   }
 
@@ -46,13 +41,13 @@ export async function sendTransactionalEmail(
       text: input.text,
     });
     if (result.error) {
-      console.error("[email] Resend error:", result.error);
+      console.error("[email] Resend rejected delivery");
       return { ok: false, error: result.error.message };
     }
     return { ok: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Email send failed";
-    console.error("[email] send failed:", message);
+    console.error("[email] delivery failed");
     return { ok: false, error: message };
   }
 }

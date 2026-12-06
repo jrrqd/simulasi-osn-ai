@@ -137,10 +137,8 @@ export async function getAuth() {
             .set({ role: "admin", updatedAt: new Date() })
             .where(eq(schema.user.id, created.user.id));
         } else if (existing.role !== "admin") {
-          await db
-            .update(schema.user)
-            .set({ role: "admin", updatedAt: new Date() })
-            .where(eq(schema.user.id, existing.id));
+          // Never elevate a pre-existing account by email, even after a restart.
+          console.warn("[auth] Bootstrap skipped: existing non-admin account");
         }
         try {
           const { ensureOsn26MockInDb } = await import(
