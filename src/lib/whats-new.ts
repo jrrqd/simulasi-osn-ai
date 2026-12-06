@@ -19,6 +19,15 @@ export type WhatsNewItem = {
  */
 export const WHATS_NEW: WhatsNewItem[] = [
   {
+    id: "2026-12-05-piti-vip-checkout",
+    at: "2026-12-05T14:00:00+07:00",
+    tag: "VIP",
+    title: "Upgrade VIP lewat piti (QRIS & VA)",
+    story:
+      "Paket VIP 30 hari (Rp50.000) dan Paket Musim 90 hari (Rp99.000) sekarang dibayar di checkout piti dengan QRIS atau virtual account. Tombol beli via Trakteer di halaman upgrade sudah dilepas; keanggotaan VIP Trakteer yang masih aktif tetap berlaku sampai masa berlakunya habis.",
+    href: "/settings/upgrade",
+  },
+  {
     id: "2026-10-18-platform-perf-ux-security",
     at: "2026-10-18T17:20:00+07:00",
     tag: "Platform",
